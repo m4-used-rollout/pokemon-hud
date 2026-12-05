@@ -8,13 +8,21 @@ namespace RamReader {
     const DEX_SEEN_FLAG_BYTES = Math.floor((NUM_POKEMON_FORMS + 7) / 8);
 
 
-    const partyLocation = "33F7F9B8"; //USUM
-    const pcLocation = "33015408"; //USUM
-    const battleLocation = "30000000"; //USUM
-    const saveBlock1Location = "33011934"; //USUM
-    const saveBlock2Location = "33F6D748"; //USUM
+    const partyLocation = "34195D84"; //SM
+    const pcLocation = "330D9190"; //SM
+    const battleLocation = "30000000"; //SMUSUM
+    const saveBlock1Location = "330D58EC"; //SM? // Slightly off, but the offsets in the parser function are based on this
+    const saveBlock2Location = "34183CC4"; //SM
     const daycareLocation = "3307B010"; //USUM
-    const battleTrainerLocation = "30034B60"; //USUM
+    const battleTrainerLocation = "30034978"; //SM
+
+    // const partyLocation = "33F7F9B8"; //USUM
+    // const pcLocation = "33015408"; //USUM
+    // const battleLocation = "30000000"; //USUM
+    // const saveBlock1Location = "33011934"; //USUM
+    // const saveBlock2Location = "33F6D748"; //USUM
+    // const daycareLocation = "3307B010"; //USUM
+    // const battleTrainerLocation = "30034B60"; //USUM
 
     // const partyLocation = "33F7FA38"; //Star (USUM + 0x80)
     // const pcLocation = "33015408"; //USUM
@@ -61,7 +69,7 @@ namespace RamReader {
         protected TrainerChunkReaders = [
             this.CachedEmulatorCaller(`ReadByteRange/${saveBlock1Location}/4000`, this.WrapBytes(data => this.ParseSaveBlock1(data))),
             this.CachedEmulatorCaller(`ReadByteRange/${saveBlock2Location}/10`, this.WrapBytes(data => this.ParseSaveBlock2(data))),
-            this.CachedEmulatorCaller(`ReadByteRange/${daycareLocation}/200`, this.WrapBytes(data => this.ParseDaycare(data))),
+            //this.CachedEmulatorCaller(`ReadByteRange/${daycareLocation}/200`, this.WrapBytes(data => this.ParseDaycare(data))),
         ];
 
         protected readerFunc = this.ReadSync;
@@ -168,11 +176,20 @@ namespace RamReader {
         }
 
         protected async ParseSaveBlock1(data: Buffer): Promise<Partial<TPP.TrainerData>> {
-            const itemData = data.slice(0, 0xE28);
+            const optionsOffset = 0x38A8; // SM
+            // const optionsOffset = 0x3AD8; // USUM
+
+            // SM save block actually starts 0x48 later but I ran out of time to fix
+            const itemData = data.slice(0x48, 0x48 + 0xDE0); // SM
             const trainerData = data.slice(0xEE4, 0xEE4 + 0xC0);
             const pokedexData = data.slice(0x23D4, 0x23D4 + 0xF78);
-            const miscData = data.slice(0x38D8, 0x38D8 + 0x200);
-            const optionsData = data.slice(0x3AD8, 0x3AD8 + 0x60);
+            const miscData = data.slice(0x36D0, 0x36D0 + 0x200); // SM
+
+            // const itemData = data.slice(0, 0xE28); // USUM
+            // const trainerData = data.slice(0xEE4, 0xEE4 + 0xC0); // USUM
+            // const pokedexData = data.slice(0x23D4, 0x23D4 + 0xF78); // USUM
+            // const miscData = data.slice(0x38D8, 0x38D8 + 0x200); // USUM
+            const optionsData = data.slice(optionsOffset, optionsOffset + 0x60);
 
             const caught_list = this.GetSetFlags(pokedexData.slice(0x88, 0x88 + DEX_FLAG_BYTES));
             const seenListMale = this.GetSetFlags(pokedexData.slice(0x88 + 0x68, 0x88 + 0x68 + DEX_SEEN_FLAG_BYTES));
@@ -184,18 +201,18 @@ namespace RamReader {
             const rawOptions = optionsData.readUInt16LE(0x50);
             const options = this.ParseOptions(rawOptions);
             if (this.ShouldForceOptions(options)) {
-                await this.CallEmulator(`WriteU16LE/${(parseInt(saveBlock1Location, 16) + 0x3AD8 + 0x50).toString(16)}/${this.SetOptions(rawOptions, this.config.forceOptions).toString(16)}`)
+                await this.CallEmulator(`WriteU16LE/${(parseInt(saveBlock1Location, 16) + optionsOffset + 0x50).toString(16)}/${this.SetOptions(rawOptions, this.config.forceOptions).toString(16)}`)
                     .then(() => console.log(`Forced Options to ${Object.keys(this.config.forceOptions).map(o => `${o}: ${this.config.forceOptions[o]}`).join(', ')}`))
                     .catch(err => console.error(`Could not force options. Reason: ${err}`));
             }
 
-            //Ultra space control mode = 0x1FD1, bit 2, set = circle pad, reset = gyro
-            const ultraSpaceControlMode = data[0x1FD1];
-            if (!(ultraSpaceControlMode & 0x4)) {
-                await this.CallEmulator(`WriteByte/${(parseInt(saveBlock1Location, 16) + 0x1FD1).toString(16)}/${(ultraSpaceControlMode | 0x4).toString(16)}`)
-                    .then(() => console.log("Set Ultra Space control method to Circle Pad"))
-                    .catch(err => console.error(`Could not set Ultra Space control method to Circle Pad. Reason: ${err}`));
-            }
+            // //Ultra space control mode = 0x1FD1, bit 2, set = circle pad, reset = gyro
+            // const ultraSpaceControlMode = data[0x1FD1];
+            // if (!(ultraSpaceControlMode & 0x4)) {
+            //     await this.CallEmulator(`WriteByte/${(parseInt(saveBlock1Location, 16) + 0x1FD1).toString(16)}/${(ultraSpaceControlMode | 0x4).toString(16)}`)
+            //         .then(() => console.log("Set Ultra Space control method to Circle Pad"))
+            //         .catch(err => console.error(`Could not set Ultra Space control method to Circle Pad. Reason: ${err}`));
+            // }
 
             return {
                 id: trainerData.readUInt16LE(0),
@@ -208,18 +225,19 @@ namespace RamReader {
                 seen: seen_list.length,
                 items: this.ParseItems(itemData),
                 money: miscData.readUInt32LE(4),
-                stickers: data.readUInt16LE(0x1722), //may be related to 0x175C?
+                //stickers: data.readUInt16LE(0x1722), //may be related to 0x175C? // USUM
                 options,
             };
         }
 
-        protected itemPocketOffsets = [0x0, 0x6AC, 0x9C4, 0xB74, 0xC64, 0xD70, 0xDFC];
+        protected itemPocketOffsets = [0x0, 0x6B8, 0x998, 0xB48, 0xC84, 0xD68]; // SM
+        //protected itemPocketOffsets = [0x0, 0x6AC, 0x9C4, 0xB74, 0xC64, 0xD70, 0xDFC]; // USUM
 
         protected ParseItems(data: Buffer): TPP.TrainerData["items"] {
             const free_space = new Array<TPP.Item>();
 
-            const pockets = new Array(7).fill(0).map((_, i) => {
-                const itemData = this.rom.ReadArray(data, this.itemPocketOffsets[i], 4, 0, false, item => (item.readUInt32LE(0) >> 10 & 0x3FF) == 0).map(i => i.readUInt32LE(0));
+            const pockets = this.itemPocketOffsets.map(offset => {
+                const itemData = this.rom.ReadArray(data, offset, 4, 0, false, item => (item.readUInt32LE(0) >> 10 & 0x3FF) == 0).map(i => i.readUInt32LE(0));
                 itemData.filter(i => (i >> 20 & 0x3FF) > 0)
                     .forEach(i => free_space.push(Pokemon.Convert.ItemToRunStatus(this.rom.GetItem(i & 0x3FF), i >> 10 & 0x3FF)));
                 return itemData.filter(i => (i >> 20 & 0x3FF) == 0).map(i => Pokemon.Convert.ItemToRunStatus(this.rom.GetItem(i & 0x3FF), i >> 10 & 0x3FF))
@@ -232,7 +250,7 @@ namespace RamReader {
                 medicine: pockets[3],
                 berries: pockets[4],
                 z_crystals: pockets[5],
-                rotom_powers: pockets[6],
+                //rotom_powers: pockets[6], // USUM
                 free_space
             };
         }
@@ -243,9 +261,9 @@ namespace RamReader {
             const map = this.rom.GetMap(mapId);
             return {
                 map_id: mapId,
-                x: data.readFloatLE(0x4),
-                z: data.readFloatLE(0x8),
-                y: data.readFloatLE(0xC),
+                // x: data.readFloatLE(0x4),
+                // z: data.readFloatLE(0x8),
+                // y: data.readFloatLE(0xC),
                 map_name: map.name,
                 area_id: map.areaId,
                 area_name: map.areaName
